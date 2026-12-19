@@ -35,7 +35,7 @@ jobs:
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: libraries-mirror
-          MAX_LIBRARIES: ${{ github.event.inputs.max_libraries || '2000' }}
+          MAX_LIBRARIES: ${{ github.event.inputs.max_libraries || '980' }}
           FILTER_ARCHS: ${{ github.event.inputs.filter_archs }}
           FILTER_CATS: ${{ github.event.inputs.filter_cats }}
         run: python3 build_library_mirror.py
