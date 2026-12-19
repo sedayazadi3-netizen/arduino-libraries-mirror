@@ -1,0 +1,75 @@
+name: mirror
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      max_libraries:
+        description: "حداکثر تعداد کتابخانه (پیش‌فرض ۲۰۰۰)"
+        default: "2000"
+      filter_archs:
+        description: "فیلتر معماری (کاما جدا، خالی=همه)"
+        default: ""
+      filter_cats:
+        description: "فیلتر دسته (کاما جدا، خالی=همه)"
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run mirror
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: libraries-mirror
+          MAX_LIBRARIES: ${{ github.event.inputs.max_libraries || '2000' }}
+          FILTER_ARCHS: ${{ github.event.inputs.filter_archs }}
+          FILTER_CATS: ${{ github.event.inputs.filter_cats }}
+        run: python3 build_library_mirror.py
+
+      - name: Ensure release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view libraries-mirror >/dev/null 2>&1 || \
+            gh release create libraries-mirror \
+              --title "Arduino Libraries Mirror" \
+              --notes "Auto-generated mirror of top 2000 Arduino libraries"
+
+      - name: Upload files to release (chunked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find files -maxdepth 1 -type f | split -l 25 - /tmp/batch_
+          for batch in /tmp/batch_*; do
+            echo "=== Uploading batch $batch ==="
+            xargs -a "$batch" gh release upload libraries-mirror --clobber || true
+          done
+
+      - name: Upload index and stats
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload libraries-mirror library_index.json --clobber
+          gh release upload libraries-mirror meta/stats.json --clobber
+
+      - name: Commit index
+        run: |
+          git config user.name "mirror-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add library_index.json meta/stats.json
+          git diff --cached --quiet || git commit -m "update library index [skip ci]"
+          git push
