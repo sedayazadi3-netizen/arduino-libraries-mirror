@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 SRC = "https://downloads.arduino.cc/libraries/library_index.json"
 REPO = os.environ.get("GITHUB_REPOSITORY", "YOU/arduino-libraries-mirror")
 TAG = os.environ.get("RELEASE_TAG", "libraries-mirror")
-BASE = f"https://github.com/{REPO}/releases/download/{TAG}/"
+
+def release_url(group, filename):
+    return f"https://github.com/{REPO}/releases/download/libraries-mirror-{group}/{filename}"
 
 MAX_LIBRARIES = int(os.environ.get("MAX_LIBRARIES", "2000"))
 FILTER_ARCHS = [a for a in os.environ.get("FILTER_ARCHS", "").split(",") if a]
@@ -627,7 +629,6 @@ def select_latest(libs):
 
 
 def pick_libraries(libs):
-    """انتخاب ۱۰۰۰ کتابخانه پرکاربرد با اعمال فیلترهای معماری و دسته"""
     archs = {a.lower() for a in FILTER_ARCHS}
     cats = {c.lower() for c in FILTER_CATS}
 
@@ -640,113 +641,114 @@ def pick_libraries(libs):
             return False
         return True
 
-    by_exact = {l["name"]: l for l in libs}
     by_name = {l["name"].lower(): l for l in libs}
 
     selected = []
     seen = set()
-    missing = []
-    for n in POPULAR_LIBRARIES:
-        key = n.lower()
-        if key in seen:
-            continue
-        lib = by_exact.get(n) or by_name.get(key)
-        if lib is None:
-            missing.append(n)
-            continue
-        seen.add(key)
-        if not allowed(lib):
-            continue
-        selected.append(lib)
-        if len(selected) >= MAX_LIBRARIES:
-            break
 
-    if missing:
-        sample = ", ".join(missing[:5])
-        print(f"⚠️ {len(missing)} نام در فهرست Arduino پیدا نشد: {sample} ...")
+    def add_from_list(names, group):
+        for n in names:
+            key = n.lower()
+            if key in seen:
+                continue
+            lib = by_name.get(key)
+            if not lib:
+                continue
+            seen.add(key)
+            if not allowed(lib):
+                continue
+            selected.append((lib, group))
+
+    add_from_list(POPULAR_LIBRARIES_ESP, "esp")
+    add_from_list(POPULAR_LIBRARIES_AVR, "avr")
 
     if len(selected) < MAX_LIBRARIES:
-        existing = {l["name"].lower() for l in selected}
-        rest = sorted((l for l in libs
-                       if l["name"].lower() not in existing and allowed(l)),
-                      key=lambda x: x["name"].lower())
+        existing = {l["name"].lower() for l, _ in selected}
+        rest = sorted(
+            (l for l in libs
+             if l["name"].lower() not in existing and allowed(l)),
+            key=lambda x: x["name"].lower()
+        )
         for l in rest:
             if len(selected) >= MAX_LIBRARIES:
                 break
-            selected.append(l)
+            selected.append((l, "avr"))
 
     return selected[:MAX_LIBRARIES]
 
 
-def process_library(lib):
+def process_library(lib, group):
     filename = safe_filename(
         lib.get("archiveFileName") or f"{lib['name']}-{lib['version']}.zip"
     )
-    dest = os.path.join(OUT_DIR, filename)
+    group_dir = os.path.join(OUT_DIR, group)
+    os.makedirs(group_dir, exist_ok=True)
+    dest = os.path.join(group_dir, filename)
     last_error = None
     for attempt in range(3):
         try:
             size = fetch_verify(lib["url"], lib["checksum"], dest, lib["name"])
             return {"ok": True, "name": lib["name"], "version": lib["version"],
-                    "filename": filename, "size": size}
+                    "filename": filename, "size": size, "group": group}
         except Exception as e:
             last_error = e
             if attempt < 2:
                 time.sleep(1 + attempt)
     return {"ok": False, "name": lib["name"], "version": lib["version"],
-            "error": str(last_error)}
+            "error": str(last_error), "group": group}
 
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(META_DIR, exist_ok=True)
 
-    print(f"📥 دریافت {SRC}")
+    print(f"Downloading {SRC}")
     idx = json.loads(get(SRC))
     all_libs = idx.get("libraries", [])
-    print(f"📚 {len(all_libs)} کتابخانه در فهرست اصلی")
+    print(f"Total libraries in index: {len(all_libs)}")
 
     libs_latest = select_latest(all_libs)
-    print(f"🔽 {len(libs_latest)} کتابخانه منحصربه‌فرد")
+    print(f"Unique libraries: {len(libs_latest)}")
 
     selected = pick_libraries(libs_latest)
-    print(f"🎯 {len(selected)} کتابخانه انتخاب شد (MAX={MAX_LIBRARIES})")
-
-    by_cat = Counter(l.get("category") or "Uncategorized" for l in selected)
-    print("🗂️  ترکیب کتابخانه‌ها:")
-    for cat, cnt in by_cat.most_common():
-        print(f"   • {CATEGORY_FA.get(cat, cat)} ({cat}): {cnt}")
+    print(f"Selected: {len(selected)} (MAX={MAX_LIBRARIES})")
 
     if not selected:
-        sys.exit("❌ هیچ کتابخانه‌ای انتخاب نشد")
+        sys.exit("No libraries selected")
 
-    print("⏳ دانلود موازی...")
+    by_cat = Counter(
+        l.get("category") or "Uncategorized" for l, _ in selected
+    )
+    print("Categories:")
+    for cat, cnt in by_cat.most_common():
+        print(f"  - {cat}: {cnt}")
+
+    print("Downloading in parallel...")
     t0 = time.time()
     results = []
     failed = []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        futs = {pool.submit(process_library, lib): lib for lib in selected}
+        futs = {pool.submit(process_library, lib, group): (lib, group)
+                for lib, group in selected}
         for i, fut in enumerate(as_completed(futs), 1):
             r = fut.result()
             results.append(r)
             if r["ok"]:
-                print(f"  [{i}/{len(selected)}] ✅ {r['name']} "
+                print(f"  [{i}/{len(selected)}] OK {r['name']} "
                       f"({r['size']/1024/1024:.2f} MB)")
             else:
                 failed.append(r)
-                print(f"  [{i}/{len(selected)}] ❌ {r['name']}: {r['error']}")
+                print(f"  [{i}/{len(selected)}] FAIL {r['name']}: {r['error']}")
 
-    # index جدید
-    ok_names = {r["name"] for r in results if r["ok"]}
+    ok_map = {(r["name"], r["group"]): r for r in results if r["ok"]}
     new_libs = []
-    for lib in selected:
-        if lib["name"] not in ok_names:
+    for lib, group in selected:
+        key = (lib["name"], group)
+        if key not in ok_map:
             continue
+        r = ok_map[key]
         new_lib = dict(lib)
-        new_lib["url"] = BASE + safe_filename(
-            lib.get("archiveFileName") or
-            f"{lib['name']}-{lib['version']}.zip"
-        )
+        new_lib["url"] = release_url(group, r["filename"])
         new_libs.append(new_lib)
 
     new_index = {"libraries": new_libs}
@@ -756,18 +758,20 @@ def main():
     total = sum(r["size"] for r in results if r["ok"])
     stats = {
         "selected": len(selected),
-        "mirrored": len(ok_names),
+        "mirrored": len(ok_map),
         "failed": len(failed),
+        "esp_count": sum(1 for r in results if r["ok"] and r["group"] == "esp"),
+        "avr_count": sum(1 for r in results if r["ok"] and r["group"] == "avr"),
         "total_size_mb": round(total / 1024 / 1024, 2),
         "elapsed_seconds": round(time.time() - t0, 1),
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "failed_items": failed,
     }
     json.dump(stats, open(os.path.join(META_DIR, "stats.json"), "w"),
               indent=2, ensure_ascii=False)
 
-    print(f"\n📊 موفق: {stats['mirrored']}/{stats['selected']} | "
-          f"حجم: {stats['total_size_mb']} MB")
+    print(f"\nDone: {stats['mirrored']}/{stats['selected']} | "
+          f"ESP={stats['esp_count']} AVR={stats['avr_count']} | "
+          f"{stats['total_size_mb']} MB")
 
 
 if __name__ == "__main__":
