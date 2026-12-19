@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       max_libraries:
-        description: "حداکثر تعداد کتابخانه (پیش‌فرض ۲۰۰۰)"
+        description: "Max libraries (default 2000)"
         default: "2000"
       filter_archs:
-        description: "فیلتر معماری (کاما جدا، خالی=همه)"
+        description: "Filter architectures (comma separated)"
         default: ""
       filter_cats:
-        description: "فیلتر دسته (کاما جدا، خالی=همه)"
+        description: "Filter categories (comma separated)"
         default: ""
 
 permissions:
@@ -31,42 +31,52 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run mirror
+      - name: Run mirror script
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: libraries-mirror
-          MAX_LIBRARIES: ${{ github.event.inputs.max_libraries || '980' }}
+          MAX_LIBRARIES: ${{ github.event.inputs.max_libraries || '2000' }}
           FILTER_ARCHS: ${{ github.event.inputs.filter_archs }}
           FILTER_CATS: ${{ github.event.inputs.filter_cats }}
         run: python3 build_library_mirror.py
 
-      - name: Ensure release exists
+      - name: Create releases if not exist
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view libraries-mirror >/dev/null 2>&1 || \
-            gh release create libraries-mirror \
-              --title "Arduino Libraries Mirror" \
-              --notes "Auto-generated mirror of top 2000 Arduino libraries"
+          gh release view libraries-mirror-esp >/dev/null 2>&1 || \
+            gh release create libraries-mirror-esp \
+              --title "ESP Libraries Mirror" \
+              --notes "Auto-generated mirror of ESP libraries"
+          gh release view libraries-mirror-avr >/dev/null 2>&1 || \
+            gh release create libraries-mirror-avr \
+              --title "AVR Libraries Mirror" \
+              --notes "Auto-generated mirror of AVR libraries"
 
-      - name: Upload files to release (chunked)
+      - name: Upload ESP files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          find files -maxdepth 1 -type f | split -l 25 - /tmp/batch_
-          for batch in /tmp/batch_*; do
-            echo "=== Uploading batch $batch ==="
-            xargs -a "$batch" gh release upload libraries-mirror --clobber || true
-          done
+          if [ -d files/esp ] && [ -n "$(ls -A files/esp 2>/dev/null)" ]; then
+            find files/esp -maxdepth 1 -type f | split -l 25 - /tmp/esp_batch_
+            for batch in /tmp/esp_batch_*; do
+              xargs -a "$batch" gh release upload libraries-mirror-esp --clobber || true
+              sleep 10
+            done
+          fi
 
-      - name: Upload index and stats
+      - name: Upload AVR files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload libraries-mirror library_index.json --clobber
-          gh release upload libraries-mirror meta/stats.json --clobber
+          if [ -d files/avr ] && [ -n "$(ls -A files/avr 2>/dev/null)" ]; then
+            find files/avr -maxdepth 1 -type f | split -l 25 - /tmp/avr_batch_
+            for batch in /tmp/avr_batch_*; do
+              xargs -a "$batch" gh release upload libraries-mirror-avr --clobber || true
+              sleep 10
+            done
+          fi
 
-      - name: Commit index
+      - name: Commit index and stats
         run: |
           git config user.name "mirror-bot"
           git config user.email "bot@users.noreply.github.com"
