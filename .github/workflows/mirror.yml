@@ -39,18 +39,16 @@ jobs:
           FILTER_CATS: ${{ github.event.inputs.filter_cats }}
         run: python3 build_library_mirror.py
 
-      - name: Create releases if not exist
+      - name: Create releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view libraries-mirror-esp >/dev/null 2>&1 || \
-            gh release create libraries-mirror-esp \
-              --title "ESP Libraries Mirror" \
-              --notes "Auto-generated mirror of ESP libraries"
-          gh release view libraries-mirror-avr >/dev/null 2>&1 || \
-            gh release create libraries-mirror-avr \
-              --title "AVR Libraries Mirror" \
-              --notes "Auto-generated mirror of AVR libraries"
+          gh release create libraries-mirror-esp \
+            --title "ESP Libraries Mirror" \
+            --notes "Auto-generated mirror of ESP libraries" || true
+          gh release create libraries-mirror-avr \
+            --title "AVR Libraries Mirror" \
+            --notes "Auto-generated mirror of AVR libraries" || true
 
       - name: Upload ESP files
         env:
@@ -80,6 +78,7 @@ jobs:
         run: |
           git config user.name "mirror-bot"
           git config user.email "bot@users.noreply.github.com"
-          git add library_index.json meta/stats.json
+          git add library_index.json
+          git add -f meta/stats.json
           git diff --cached --quiet || git commit -m "update library index [skip ci]"
           git push
