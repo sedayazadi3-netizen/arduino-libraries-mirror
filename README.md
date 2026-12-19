@@ -1,5 +1,4 @@
-Mirror of top 2000 Arduino libraries for Iranian users
-این نسخه از README.md را می‌توانید مستقیم جایگزین فایل قبلی کنید. لحن انگلیسی و فارسی طبیعی و غیررباتیک است و برای جستجوی گوگل (SEO) هم کلمات کلیدی مثل «مشکل آردوینو IDE»، «تحریم»، «پروکسی» و «میرور بردها» را پوشش می‌دهد:
+
 
 ```markdown
 # Arduino Libraries Mirror
